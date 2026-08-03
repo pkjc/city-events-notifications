@@ -59,7 +59,11 @@ export default {
     }
 
     const upstream = await fetch(`${ORIGIN}/${m[1]}.ics`, { cf: CACHE });
-    if (!upstream.ok) return new Response("Feed unavailable", { status: 502 });
+    if (!upstream.ok) {
+      return new Response(
+        `Feed unavailable: upstream ${upstream.status} for ${ORIGIN}/${m[1]}.ics`,
+        { status: 502 });
+    }
 
     const text = await upstream.text();
     const body = any ? filter(text, sel) : text;
