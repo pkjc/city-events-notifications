@@ -71,6 +71,7 @@ DIGEST_ENABLED = True
 DIGEST_DOW = 0            # 0=Mon 1=Tue ... 6=Sun  (Python weekday())
 DIGEST_TIME = (12, 0)     # local time -> Monday noon
 DIGEST_WINDOW = (4, 6)    # days after digest day to cover: Fri..Sun
+DIGEST_LABEL = "this weekend"   # must describe DIGEST_WINDOW
 DIGEST_WEEKS = 8          # how many upcoming digests to emit per build
 
 _op = urllib.request.build_opener(
@@ -340,14 +341,24 @@ def fmt_hm(hm):
     return f"{h12}:{mi:02d}{ap}" if mi else f"{h12}{ap}"
 
 
+def line_for(d, t, title, loc):
+    """One digest line. '|' is the X-ITEM field separator, so it must not
+    survive into the text."""
+    txt = f"{d.strftime('%a')} {fmt_hm(t)} - {esc(title)}"
+    if loc:
+        txt += f" @ {esc(loc)}"
+    return txt.replace("|", "/")
+
+
 def digest_vevents(sessions, today):
     """One all-in-one reminder per upcoming DIGEST_DOW, covering DIGEST_WINDOW."""
     occ = []
     for it in sessions:
         f = {x["name"]: x["value"] for x in it.get("features", [])}
         try:
+            tags = tags_for(it, today)
             for d, t in occurrences(it, today):
-                occ.append((d, t, it["text"], f.get("location", "")))
+                occ.append((d, t, it["text"], f.get("location", ""), tags))
         except (ValueError, KeyError):
             continue  # already reported by the VEVENT pass
 
@@ -358,10 +369,7 @@ def digest_vevents(sessions, today):
         hi = day + timedelta(DIGEST_WINDOW[1])
         hits = sorted(o for o in occ if lo <= o[0] <= hi)
         if hits:
-            body = "\\n".join(
-                f"{d.strftime('%a')} {fmt_hm(t)} - {esc(title)}"
-                + (f" @ {esc(loc)}" if loc else "")
-                for d, t, title, loc in hits)
+            lines = [line_for(d, t, title, loc) for d, t, title, loc, _ in hits]
             span = f"{lo.strftime('%b %-d')}-{hi.strftime('%-d')}"
             out += [
                 "BEGIN:VEVENT",
@@ -369,12 +377,21 @@ def digest_vevents(sessions, today):
                 f"DTSTAMP:{datetime.now(ZoneInfo('UTC')).strftime('%Y%m%dT%H%M%SZ')}",
                 f"DTSTART:{utc(day, DIGEST_TIME)}",
                 f"DTEND:{utc(day, DIGEST_TIME, 15)}",
-                f"SUMMARY:Troy: {len(hits)} event{'s' * (len(hits) != 1)} this weekend",
+                f"SUMMARY:Troy: {len(hits)} event{'s' * (len(hits) != 1)} {DIGEST_LABEL}",
                 "CATEGORIES:digest",
                 f"URL:{BASE}",
-                f"DESCRIPTION:{span}\\n\\n{body}",
+                f"DESCRIPTION:{span}\\n\\n" + "\\n".join(lines),
+                # The Worker rebuilds this digest for filtered feeds by
+                # re-selecting these items, so it never needs to expand
+                # recurrences or convert timezones. Stripped before sending.
+                f"X-SPAN:{span}",
+                f"X-LABEL:{DIGEST_LABEL}",
+            ]
+            out += [f"X-ITEM:{','.join(tags)}|{line}"
+                    for (_, _, _, _, tags), line in zip(hits, lines)]
+            out += [
                 "BEGIN:VALARM", "TRIGGER:PT0S", "ACTION:DISPLAY",
-                f"DESCRIPTION:{len(hits)} event{'s' * (len(hits) != 1)} in Troy this weekend",
+                f"DESCRIPTION:{len(hits)} event{'s' * (len(hits) != 1)} in Troy {DIGEST_LABEL}",
                 "END:VALARM", "END:VEVENT",
             ]
         day += timedelta(7)

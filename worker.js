@@ -52,11 +52,7 @@ export default {
     // Five axes: interest, audience, kind, time, month. Within an axis the
     // selected tags OR together; the axes AND with each other.
     const sel = {};
-    let any = false;
-    for (const axis of AXES) {
-      sel[axis] = tagset(url.searchParams.get(axis));
-      any = any || sel[axis].size > 0;
-    }
+    for (const axis of AXES) sel[axis] = tagset(url.searchParams.get(axis));
 
     const upstream = await fetch(`${ORIGIN}/${m[1]}.ics`, { cf: CACHE });
     if (!upstream.ok) {
@@ -65,8 +61,9 @@ export default {
         { status: 502 });
     }
 
-    const text = await upstream.text();
-    const body = any ? filter(text, sel) : text;
+    // Always filter, even with no selection: the pass also strips the internal
+    // X-ITEM/X-SPAN/X-LABEL lines that the digest rebuild needs.
+    const body = filter(await upstream.text(), sel);
 
     return new Response(body, {
       headers: {
@@ -102,9 +99,13 @@ function filter(ics, sel) {
         const cats = block
           .find(l => l.startsWith("CATEGORIES:"))
           ?.slice(11).split(",") ?? [];
-        // Untagged events are dropped when filtering — including the weekly
-        // digest, whose body summarises the unfiltered feed and would lie.
-        if (AXES.every(axis => matchAxis(cats, axis, sel[axis]))) {
+        if (cats.includes("digest")) {
+          // The digest's body lists specific events, so it has to be rebuilt
+          // from the ones that survived the filter or it would advertise
+          // events the subscriber's calendar doesn't contain.
+          const rebuilt = rebuildDigest(block, sel);
+          if (rebuilt) out.push(...rebuilt);
+        } else if (AXES.every(axis => matchAxis(cats, axis, sel[axis]))) {
           out.push(...block);
         }
         block = null;
@@ -114,6 +115,44 @@ function filter(ics, sel) {
     out.push(line);
   }
   return out.map(fold).join("\r\n") + "\r\n";
+}
+
+// Rewrite a digest block for this selection. Every candidate arrives as an
+// X-ITEM line carrying its tags and its already-formatted local display text,
+// so no recurrence expansion or timezone conversion happens here. Returns null
+// when nothing survives — an empty digest is worse than none.
+function rebuildDigest(block, sel) {
+  const items = [];
+  for (const line of block) {
+    if (!line.startsWith("X-ITEM:")) continue;
+    const rest = line.slice(7);
+    const bar = rest.indexOf("|");
+    if (bar < 0) continue;
+    items.push({ tags: rest.slice(0, bar).split(","), text: rest.slice(bar + 1) });
+  }
+  // No X-ITEM lines means an older feed; leave the block untouched.
+  if (!items.length) return block;
+
+  const keep = items.filter(it =>
+    AXES.every(axis => matchAxis(it.tags, axis, sel[axis])));
+  if (!keep.length) return null;
+
+  const span = block.find(l => l.startsWith("X-SPAN:"))?.slice(7) ?? "";
+  const label = block.find(l => l.startsWith("X-LABEL:"))?.slice(8) ?? "";
+  const n = keep.length;
+  const plural = `${n} event${n === 1 ? "" : "s"}`;
+
+  return block
+    .filter(l => !l.startsWith("X-ITEM:") && !l.startsWith("X-SPAN:")
+              && !l.startsWith("X-LABEL:"))
+    .map(l => {
+      if (l.startsWith("SUMMARY:")) return `SUMMARY:Troy: ${plural} ${label}`;
+      if (l.startsWith("DESCRIPTION:") && l.includes("\\n")) {
+        return `DESCRIPTION:${span}\\n\\n` + keep.map(k => k.text).join("\\n");
+      }
+      if (l.startsWith("DESCRIPTION:")) return `DESCRIPTION:${plural} in Troy ${label}`;
+      return l;
+    });
 }
 
 const unfold = ics => ics.replace(/\r\n[ \t]/g, "").split(/\r\n|\n/).filter(Boolean);

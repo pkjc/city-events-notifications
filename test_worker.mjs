@@ -10,6 +10,12 @@ const { filter, unfold } = await import(
 const ics = readFileSync(process.argv[2] ?? "/tmp/troy.ics", "utf8");
 const count = s => (s.match(/BEGIN:VEVENT/g) ?? []).length;
 
+// Digests are rebuilt rather than tag-matched, so tag assertions must ignore
+// them or they look like events that slipped past the filter.
+const isDigest = b => /CATEGORIES:[^\r\n]*digest/.test(b);
+const eventBlocks = s => s.split("BEGIN:VEVENT").slice(1).filter(b => !isDigest(b));
+const countEvents = s => eventBlocks(s).length;
+
 // build a selection object from {i:[...], a:[...], ...}
 const sel = o => Object.fromEntries(
   ["i", "a", "k", "t", "m"].map(ax => [ax, new Set(o[ax] ?? [])]));
@@ -32,11 +38,10 @@ assert(concerts.startsWith("BEGIN:VCALENDAR"), "lost calendar header");
 assert(concerts.trimEnd().endsWith("END:VCALENDAR"), "lost calendar footer");
 assert.equal((concerts.match(/BEGIN:VEVENT/g) ?? []).length,
              (concerts.match(/END:VEVENT/g) ?? []).length, "unbalanced VEVENT");
-assert(!concerts.includes("CATEGORIES:digest"), "digest leaked into filtered feed");
 assert(ics.includes("CATEGORIES:digest"), "fixture should contain a digest");
 
 // every kept event actually carries the tag
-for (const b of concerts.split("BEGIN:VEVENT").slice(1)) {
+for (const b of eventBlocks(concerts)) {
   assert(/CATEGORIES:[^\r\n]*concerts/.test(b), "kept an untagged event");
 }
 
@@ -45,7 +50,7 @@ const sports = filter(ics, sel({ i: ["sports"] }));
 const sportsAdult = filter(ics, sel({ i: ["sports"], a: ["adult"] }));
 assert(count(sportsAdult) < count(sports), "audience filter did nothing");
 assert(count(sportsAdult) > 0, "audience filter dropped everything");
-for (const b of sportsAdult.split("BEGIN:VEVENT").slice(1)) {
+for (const b of eventBlocks(sportsAdult)) {
   const cats = b.match(/CATEGORIES:([^\r\n]*)/)[1].split(",");
   assert(cats.includes("sports"), "interest not applied");
   assert(cats.includes("adult") || cats.includes("allages"), "audience not applied");
@@ -53,8 +58,7 @@ for (const b of sportsAdult.split("BEGIN:VEVENT").slice(1)) {
 // All Ages events survive an audience filter they don't literally carry.
 // Uses "events" because no sports session in this catalog is tagged allages.
 const dropIn = filter(ics, sel({ i: ["events"], a: ["adult"] }));
-assert(dropIn.split("BEGIN:VEVENT").slice(1)
-  .some(b => /CATEGORIES:[^\r\n]*allages/.test(b)),
+assert(eventBlocks(dropIn).some(b => /CATEGORIES:[^\r\n]*allages/.test(b)),
   "All Ages events lost to the audience filter");
 // audience alone, no interest
 const adultOnly = filter(ics, sel({ a: ["adult"] }));
@@ -115,19 +119,66 @@ const COMBOS = [
   { m: [months[0]] }, { m: months.slice(0, 2) },
   { i: ["sports"], a: ["adult"], k: ["oneoff"], t: ["afterwork"], m: [months[0]] },
 ];
+// Digests aren't tag-matched, so compare event counts only.
+const pageBlocks = blocks.filter(c => c.length && !c.includes("digest"));
 for (const combo of COMBOS) {
-  const viaWorker = count(filter(ics, sel(combo)));
+  const viaWorker = countEvents(filter(ics, sel(combo)));
   const asArrays = Object.fromEntries(
     ["i", "a", "k", "t", "m"].map(ax => [ax, combo[ax] ?? []]));
-  const viaPage = blocks.filter(c => matches(c, asArrays) && c.length).length;
+  const viaPage = pageBlocks.filter(c => matches(c, asArrays)).length;
   assert.equal(viaWorker, viaPage,
     `parity broken for ${JSON.stringify(combo)}: ${viaWorker} vs ${viaPage}`);
 }
 
 // afterwork must never contain a weekday-daytime event
-for (const b of filter(ics, sel({ t: ["afterwork"] })).split("BEGIN:VEVENT").slice(1)) {
+for (const b of eventBlocks(filter(ics, sel({ t: ["afterwork"] })))) {
   assert(/CATEGORIES:[^\r\n]*afterwork/.test(b), "non-afterwork event leaked");
 }
+
+// --- digest survives filtering, rebuilt to match ---
+const digestsIn = s => s.split("BEGIN:VEVENT").slice(1)
+  .filter(b => /CATEGORIES:[^\r\n]*digest/.test(b));
+
+// internal plumbing must never reach a subscriber
+for (const q of [{}, { i: ["concerts"] }, { a: ["adult"], k: ["oneoff"] }]) {
+  const f = filter(ics, sel(q));
+  for (const tag of ["X-ITEM:", "X-SPAN:", "X-LABEL:"]) {
+    assert(!f.includes(tag), `${tag} leaked with ${JSON.stringify(q)}`);
+  }
+}
+
+const unfilteredDigests = digestsIn(filter(ics, sel({})));
+assert(unfilteredDigests.length > 0, "no digests in the unfiltered feed");
+
+// a filtered feed still gets digests, and their counts match their body lines
+const narrowed = filter(ics, sel({ a: ["adult"], k: ["oneoff"] }));
+const nd = digestsIn(narrowed);
+assert(nd.length > 0, "digest vanished from the filtered feed");
+assert(nd.length <= unfilteredDigests.length, "filtering invented digests");
+for (const b of nd) {
+  const flat = b.replace(/\r\n /g, "");
+  const claimed = Number(flat.match(/SUMMARY:Troy: (\d+) event/)[1]);
+  const desc = flat.match(/DESCRIPTION:([^\r\n]*)/)[1];
+  const listed = desc.split("\\n").filter(x => / - /.test(x)).length;
+  assert.equal(claimed, listed,
+    `digest says ${claimed} events but lists ${listed}`);
+  assert(claimed > 0, "empty digest emitted");
+}
+
+// every event named in a filtered digest is actually in that feed
+for (const b of nd) {
+  const flat = b.replace(/\r\n /g, "");
+  const desc = flat.match(/DESCRIPTION:([^\r\n]*)/)[1];
+  for (const l of desc.split("\\n").filter(x => / - /.test(x))) {
+    const title = l.split(" - ").slice(1).join(" - ").split(" @ ")[0];
+    assert(narrowed.includes(title.slice(0, 24)),
+      `digest lists "${title}" but the feed doesn't contain it`);
+  }
+}
+
+// a selection matching nothing yields no digest rather than an empty one
+assert.equal(digestsIn(filter(ics, sel({ i: ["nonexistent"] }))).length, 0,
+  "empty digest survived a filter that matched nothing");
 
 // every event carries exactly one kind tag
 for (const c of blocks) {
