@@ -18,6 +18,14 @@ const MONTH_RE = /^m\d{4}-\d{2}$/;
 const MAX_TAGS = 24;
 const AXES = ["i", "a", "k", "t", "m"];
 
+// Cache successes, never failures. Without the per-status split a single bad
+// build (or a Pages deploy that hasn't landed yet) gets its 404 cached at the
+// edge and keeps serving "Feed unavailable" long after the origin recovers.
+const CACHE = {
+  cacheEverything: true,
+  cacheTtlByStatus: { "200-299": 900, "300-399": 0, "400-499": 0, "500-599": 0 },
+};
+
 // One axis's rule. Kept identical to matches() in index.html — the parity test
 // runs that function against this one.
 function matchAxis(cats, axis, set) {
@@ -50,9 +58,7 @@ export default {
       any = any || sel[axis].size > 0;
     }
 
-    const upstream = await fetch(`${ORIGIN}/${m[1]}.ics`, {
-      cf: { cacheTtl: 900, cacheEverything: true },
-    });
+    const upstream = await fetch(`${ORIGIN}/${m[1]}.ics`, { cf: CACHE });
     if (!upstream.ok) return new Response("Feed unavailable", { status: 502 });
 
     const text = await upstream.text();
@@ -70,7 +76,7 @@ export default {
 
 function proxy(request, url) {
   const target = ORIGIN + (url.pathname === "/" ? "/index.html" : url.pathname);
-  return fetch(target, { cf: { cacheTtl: 300, cacheEverything: true } });
+  return fetch(target, { cf: CACHE });
 }
 
 const tagset = raw => new Set((raw || "").toLowerCase().split(",")
