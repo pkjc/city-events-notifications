@@ -70,8 +70,11 @@ HORIZON_MONTHS = 6
 DIGEST_ENABLED = True
 DIGEST_DOW = 0            # 0=Mon 1=Tue ... 6=Sun  (Python weekday())
 DIGEST_TIME = (12, 0)     # local time -> Monday noon
-DIGEST_WINDOW = (4, 6)    # days after digest day to cover: Fri..Sun
-DIGEST_LABEL = "this weekend"   # must describe DIGEST_WINDOW
+# Troy's catalog is overwhelmingly weekday-evening, so a Fri..Sun window left
+# most Mondays with nothing to send. Tue..Sun covers the week ahead without
+# listing things happening the same morning the digest arrives.
+DIGEST_WINDOW = (1, 6)    # days after digest day to cover: Tue..Sun
+DIGEST_LABEL = "this week"      # must describe DIGEST_WINDOW
 DIGEST_WEEKS = 8          # how many upcoming digests to emit per build
 
 _op = urllib.request.build_opener(
@@ -556,15 +559,24 @@ def selftest():
     assert utc(date(2026, 11, 16), (12, 0), 15) == "20261116T171500Z"
     assert utc(date(2026, 11, 16), (12, 50), 15) == "20261116T180500Z"  # no overflow
 
-    # digest: Mon 2026-08-03 covers Fri-Sun Aug 7-9
-    ds = digest_vevents([sess("08/08/26", "Sat", text="Concert"),
-                         sess("08/12/26", "Wed", text="Faraway")], t)
-    body = "\r\n".join(ds)
-    assert "UID:digest-20260803@troymi.gov" in body
-    assert "Concert" in body and "Faraway" not in body
-    assert "Troy: 1 event this weekend" in body
-    assert f"DTSTART:{utc(date(2026, 8, 3), (12, 0))}" in body
-    assert body.count("BEGIN:VEVENT") == 1  # empty weekends emit nothing
+    # digest: the window is measured from the digest day, not from today
+    day = t + timedelta((DIGEST_DOW - t.weekday()) % 7)
+    assert day == date(2026, 8, 3) and day.weekday() == DIGEST_DOW
+    lo, hi = day + timedelta(DIGEST_WINDOW[0]), day + timedelta(DIGEST_WINDOW[1])
+    inside = sess(f"{lo:%m/%d/%y}", lo.strftime("%a"), text="Near")
+    outside = sess(f"{hi + timedelta(1):%m/%d/%y}",
+                   (hi + timedelta(1)).strftime("%a"), text="Later")
+    first = "\r\n".join(digest_vevents([inside, outside], t)).split("BEGIN:VEVENT")[1]
+    assert "UID:digest-20260803@troymi.gov" in first
+    assert "Near" in first and "Later" not in first, "digest window leaked"
+    assert f"Troy: 1 event {DIGEST_LABEL}" in first
+    assert f"DTSTART:{utc(date(2026, 8, 3), (12, 0))}" in first
+    # the Worker needs tags + display text on every candidate
+    assert re.search(r"X-ITEM:[a-z,0-9-]+\|\w{3} \S+ - Near", first), \
+        "digest item missing tags or display text"
+    assert "X-SPAN:" in first and f"X-LABEL:{DIGEST_LABEL}" in first
+    # a week with nothing in it emits no digest at all
+    assert digest_vevents([sess("12/25/26", "Fri")], t) == []
     assert fold("X" * 100).count("\r\n ") == 1
     print("selftest ok")
 
