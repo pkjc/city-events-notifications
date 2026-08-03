@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troy Events — calendar feed</title>
+<meta name="description" content="Troy, Michigan recreation events on your calendar, with reminders.">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --ground:#F6F7F3; --surface:#FFFFFF; --ink:#16211C; --ink-soft:#56645C;
+    --rule:#DCE2D9; --accent:#2E5D46; --on-accent:#FFFFFF; --flag:#9C5A17;
+    --board:#1B2620; --board-ink:#D9E4DC; --board-dim:#8FA79A;
+    --board-rule: rgba(255,255,255,0.07);
+    --board-accent:#7FCFA3;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ground:#0F1512; --surface:#161D19; --ink:#E7EDE6; --ink-soft:#97A79D;
+      --rule:#29332D; --accent:#74C398; --on-accent:#0D1410; --flag:#DDA05A;
+      --board:#0A0F0C; --board-ink:#C9D8CF; --board-dim:#7E9488;
+      --board-rule: rgba(255,255,255,0.06);
+    }
+  }
+  :root[data-theme="dark"] {
+    --ground:#0F1512; --surface:#161D19; --ink:#E7EDE6; --ink-soft:#97A79D;
+    --rule:#29332D; --accent:#74C398; --on-accent:#0D1410; --flag:#DDA05A;
+    --board:#0A0F0C; --board-ink:#C9D8CF; --board-dim:#7E9488;
+    --board-rule: rgba(255,255,255,0.06);
+  }
+  :root[data-theme="light"] {
+    --ground:#F6F7F3; --surface:#FFFFFF; --ink:#16211C; --ink-soft:#56645C;
+    --rule:#DCE2D9; --accent:#2E5D46; --on-accent:#FFFFFF; --flag:#9C5A17;
+    --board:#1B2620; --board-ink:#D9E4DC; --board-dim:#8FA79A;
+    --board-rule: rgba(255,255,255,0.07);
+  }
+
+  body {
+    background: var(--ground); color: var(--ink);
+    font-family: var(--sans); font-size: clamp(0.9rem, 0.86rem + 0.2vw, 1rem);
+    line-height: 1.6; -webkit-text-size-adjust: 100%;
+  }
+  .wrap {
+    max-width: 44rem; margin: 0 auto;
+    padding: clamp(2rem, 5vw, 4rem) 1.25rem 5rem;
+    display: flex; flex-direction: column; gap: clamp(2.25rem, 5vw, 3.25rem);
+  }
+
+  .eyebrow {
+    font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--ink-soft); margin-bottom: 0.9rem;
+  }
+  h1 {
+    font-family: var(--mono);
+    font-size: clamp(1.6rem, 1.1rem + 2.2vw, 2.4rem);
+    line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance; font-weight: 600;
+  }
+  h1 em { font-style: normal; color: var(--accent); }
+  .lede { color: var(--ink-soft); margin-top: 1rem; max-width: 32rem; }
+
+  h2 {
+    font-family: var(--mono); font-size: 0.78rem; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--ink-soft); font-weight: 600;
+    padding-bottom: 0.6rem; border-bottom: 1px solid var(--rule); margin-bottom: 1.25rem;
+  }
+
+  /* --- builder: filters and result are one panel --- */
+  #build { scroll-margin-top: 1.5rem; }
+  .builder {
+    border: 1px solid var(--rule); border-radius: 3px;
+    background: var(--surface); overflow: hidden;
+  }
+  .builder form {
+    padding: 1.15rem 1.2rem 1.3rem;
+    display: flex; flex-direction: column; gap: 1.15rem;
+  }
+  fieldset { border: 0; }
+  legend {
+    font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--ink-soft); margin-bottom: 0.65rem;
+  }
+  .hint { text-transform: none; letter-spacing: 0; opacity: 0.75; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .chip { position: relative; }
+  .chip input {
+    position: absolute; opacity: 0; width: 100%; height: 100%;
+    margin: 0; cursor: pointer;
+  }
+  .chip span {
+    display: inline-block; padding: 0.4rem 0.75rem;
+    font-size: 0.82rem; border-radius: 999px;
+    border: 1px solid var(--rule); background: var(--surface);
+    color: var(--ink-soft); user-select: none; transition: none;
+  }
+  .chip input:checked + span {
+    background: var(--accent); border-color: var(--accent);
+    color: var(--on-accent); font-weight: 550;
+  }
+  .chip input:focus-visible + span { outline: 2px solid var(--flag); outline-offset: 2px; }
+  .chip input:disabled + span { opacity: 0.4; cursor: default; }
+
+  /* --- result: bottom bar of the builder, not its own box --- */
+  .result {
+    padding: 1.05rem 1.2rem;
+    border-top: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+    display: flex; flex-wrap: wrap; gap: 0.9rem 1.5rem;
+    align-items: center; justify-content: space-between;
+  }
+  .tally b {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em;
+    margin-right: 0.15rem;
+  }
+  .tally small { display: block; color: var(--ink-soft); font-size: 0.8rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+  .btn {
+    font-family: inherit; font-size: 0.8rem; font-weight: 550; line-height: 1.2;
+    padding: 0.52rem 0.85rem; border-radius: 3px;
+    border: 1px solid var(--accent); background: var(--accent);
+    color: var(--on-accent); text-decoration: none; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 0.5rem;
+  }
+  .btn.ghost { background: transparent; color: var(--accent); }
+  .btn:focus-visible { outline: 2px solid var(--flag); outline-offset: 2px; }
+  .btn[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
+  .url {
+    font-family: var(--mono); font-size: 0.74rem; color: var(--ink-soft);
+    padding: 0.75rem 1.2rem 0.9rem; word-break: break-all;
+    background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+    border-top: 1px solid var(--rule);
+  }
+
+  /* --- board --- */
+  .peek { background: var(--board); border-radius: 3px; overflow: hidden; }
+  .board { overflow-x: auto; padding-top: 0.35rem; }
+  .board-inner { position: relative; min-width: 22rem; padding-bottom: 0.5rem; }
+  .fade {
+    position: absolute; inset: auto 0 0 0; height: 9rem; pointer-events: none;
+    background: linear-gradient(to bottom, rgba(0,0,0,0) 0%,
+      color-mix(in srgb, var(--board) 72%, transparent) 45%, var(--board) 88%);
+  }
+  .dayhead {
+    font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--board-dim);
+    padding: 1.1rem 1.1rem 0.4rem; border-top: 1px solid var(--board-rule);
+  }
+  .dayhead:first-child { border-top: 0; padding-top: 0.8rem; }
+  .dayhead b { color: var(--board-ink); font-weight: 600; }
+  .row {
+    display: grid; grid-template-columns: 4.6rem 1fr auto; gap: 0.9rem;
+    align-items: baseline; padding: 0.4rem 1.1rem; color: var(--board-ink);
+  }
+  .when {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 0.78rem; color: var(--board-dim); white-space: nowrap;
+  }
+  .what { font-size: 0.89rem; }
+  .where { display: block; font-size: 0.73rem; color: var(--board-dim); margin-top: 0.1rem; }
+  .cost {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 0.78rem; color: var(--board-dim); white-space: nowrap;
+  }
+  .cost.free { color: var(--board-accent); }
+  .empty { padding: 2rem 1.1rem; color: var(--board-dim); font-size: 0.88rem; }
+
+  /* CTA sits on the board, outside the horizontal scroll so it stays put */
+  .more {
+    display: flex; flex-wrap: wrap; gap: 0.85rem 1.5rem;
+    align-items: center; justify-content: space-between;
+    padding: 0.4rem 1.2rem 1.3rem; color: var(--board-dim);
+  }
+  .more p { margin: 0; }
+  .more b {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em;
+    color: var(--board-ink); margin-right: 0.15rem;
+  }
+  .more .btn {
+    background: var(--board-accent); border-color: var(--board-accent);
+    color: #0C130F;
+  }
+  .more .btn:focus-visible { outline: 2px solid var(--board-ink); outline-offset: 2px; }
+
+  /* --- setup --- */
+  details {
+    background: var(--surface); border: 1px solid var(--rule);
+    border-radius: 3px; padding: 0.85rem 1.1rem;
+  }
+  details + details { margin-top: 0.5rem; }
+  summary { cursor: pointer; font-weight: 550; }
+  summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  details ol { margin: 0.9rem 0 0.2rem; padding-left: 1.2rem; }
+  details li { margin-bottom: 0.45rem; }
+  details li::marker { font-family: var(--mono); color: var(--ink-soft); font-size: 0.85em; }
+  .note { margin-top: 0.9rem; color: var(--ink-soft); font-size: 0.88rem; }
+
+  footer {
+    border-top: 1px solid var(--rule); padding-top: 1.25rem;
+    font-family: var(--mono); font-size: 0.72rem; color: var(--ink-soft);
+    display: flex; flex-wrap: wrap; gap: 0.4rem 1.5rem;
+  }
+  footer a { color: var(--accent); }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <p class="eyebrow">Troy, Michigan &middot; Parks &amp; Recreation</p>
+    <h1>City events on your calendar, <em>with reminders.</em></h1>
+    <p class="lede">
+      Pick what you care about, add it once, and your phone reminds you before
+      each one. No app, no newsletter, no login.
+    </p>
+  </header>
+
+  <section id="build">
+    <h2>Build your feed</h2>
+    <div class="builder">
+    <form id="filters">
+      <fieldset>
+        <legend>What interests you</legend>
+        <div class="chips" id="interests"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Who it's for</legend>
+        <div class="chips" id="audience"></div>
+      </fieldset>
+      <fieldset>
+        <legend>How often</legend>
+        <div class="chips" id="kinds"></div>
+      </fieldset>
+      <fieldset>
+        <legend>When</legend>
+        <div class="chips" id="times"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Which months <span class="hint">all months if none picked</span></legend>
+        <div class="chips" id="months"></div>
+      </fieldset>
+    </form>
+
+    <div class="result">
+      <p class="tally"><b id="count">—</b> events<small id="tallyNote">Loading the feed…</small></p>
+      <div class="actions">
+        <a class="btn" id="subscribe" href="#" aria-disabled="true">Add to calendar</a>
+        <button class="btn ghost" id="copy" type="button">Copy link</button>
+      </div>
+    </div>
+    <p class="url" id="feedurl"></p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Adding it to your phone</h2>
+      <details open>
+        <summary>iPhone &amp; iPad</summary>
+        <ol>
+          <li>Tap <strong>Add to calendar</strong> above.</li>
+          <li>Turn <strong>Remove Alarms</strong> off, or you won't get reminders.</li>
+          <li>Tap <strong>Add</strong>. That's it.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>Android &amp; Google Calendar</summary>
+        <ol>
+          <li>Copy the link, then on a computer open Google Calendar &rarr;
+              <strong>Other calendars</strong> &rarr; <strong>From URL</strong>.</li>
+          <li>Paste and add. It syncs to your phone automatically.</li>
+        </ol>
+        <p class="note">Google checks for new events slowly and skips the built-in
+          reminders. Use iPhone Calendar instead if you have the choice.</p>
+      </details>
+      <details>
+        <summary>Outlook</summary>
+        <ol>
+          <li><strong>Add calendar</strong> &rarr; <strong>Subscribe from web</strong> &rarr; paste the link.</li>
+        </ol>
+      </details>
+  </section>
+
+  <section>
+    <h2>Coming up</h2>
+    <div class="peek">
+      <div class="board"><div class="board-inner" id="board">
+        <div class="empty">Loading…</div>
+        <div class="fade"></div>
+      </div></div>
+      <div class="more">
+        <p><b id="boardTotal">—</b> events in your feed</p>
+        <a class="btn" id="toBuild" href="#build">Get these on your calendar</a>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span id="built">&nbsp;</span>
+    <span>Events from <a href="https://recregistration.troymi.gov/MI/troy-mi/catalog">Troy Parks &amp; Recreation</a></span>
+    <span>Unofficial. Not affiliated with the City of Troy.</span>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var HOST = "troyevents.pankaj.co";
+  var CITY = "troy";
+  // Must cover every interest tag make_ics.py can emit, or events carrying
+  // only the missing tag become unreachable once any chip is ticked.
+  var INTERESTS = [
+    ["concerts", "Concerts"], ["events", "Drop-in events"],
+    ["sports", "Sports"], ["arts", "Arts & dance"],
+    ["learn", "Classes"], ["swim", "Swim & pool"],
+    ["social", "Trips & socials"], ["adaptive", "Adaptive"],
+    ["preschool", "Preschool"], ["other", "Everything else"]
+  ];
+  var AUDIENCE = [["adult", "Adults"], ["senior", "50+"], ["kids", "Kids"]];
+  var KINDS = [["oneoff", "One-off events"], ["course", "Multi-week courses"]];
+  var TIMES = [["afterwork", "Evenings & weekends only"]];
+  var AXES = ["i", "a", "k", "t", "m"];
+  var MONTH_RE = /^m\d{4}-\d{2}$/;
+
+  var el = function (id) { return document.getElementById(id); };
+  var data = null;
+
+  function chips(host, list, name) {
+    host.innerHTML = list.map(function (t) {
+      return '<label class="chip"><input type="checkbox" name="' + name +
+             '" value="' + t[0] + '"><span>' + t[1] + "</span></label>";
+    }).join("");
+  }
+
+  function picked(name) {
+    return Array.prototype.slice
+      .call(document.querySelectorAll('input[name="' + name + '"]:checked'))
+      .map(function (i) { return i.value; });
+  }
+
+  function selection() {
+    var sel = {};
+    AXES.forEach(function (ax) { sel[ax] = picked(ax); });
+    return sel;
+  }
+
+  function feedURL(scheme, sel) {
+    var q = [];
+    AXES.forEach(function (ax) {
+      if (sel[ax].length) q.push(ax + "=" + sel[ax].join(","));
+    });
+    return scheme + "//" + HOST + "/" + CITY + ".ics" +
+           (q.length ? "?" + q.join("&") : "");
+  }
+
+  // Within an axis the tags OR; the axes AND. Kept in step with filter() in
+  // worker.js — the parity test in test_worker.mjs runs this exact function
+  // against it.
+  function matches(tags, sel) {
+    return AXES.every(function (ax) {
+      var set = sel[ax] || [];
+      if (!set.length) return true;
+      if (ax === "a" && tags.indexOf("allages") > -1) return true;
+      return set.some(function (t) { return tags.indexOf(t) > -1; });
+    });
+  }
+
+  function fmtDay(iso) {
+    var d = new Date(iso + "T12:00:00");
+    return d.toLocaleDateString("en-US", { weekday: "short", day: "numeric" }) +
+           " " + d.toLocaleDateString("en-US", { month: "long" });
+  }
+
+  function render() {
+    if (!data) return;
+    var sel = selection();
+    var anyPicked = AXES.some(function (ax) { return sel[ax].length > 0; });
+
+    var n = data.events.reduce(function (sum, e) {
+      return matches(e.t, sel) ? sum + e.n : sum;
+    }, 0);
+    el("count").textContent = n.toLocaleString();
+    el("boardTotal").textContent = n.toLocaleString();
+    el("tallyNote").textContent = anyPicked
+      ? "match your filters" : "in the full feed";
+
+    el("feedurl").textContent = feedURL("https:", sel);
+    var sub = el("subscribe");
+    sub.href = feedURL("webcal:", sel);
+    sub.setAttribute("aria-disabled", n === 0 ? "true" : "false");
+
+    var soon = data.upcoming.filter(function (e) { return matches(e.g, sel); });
+    var board = el("board");
+    if (!soon.length) {
+      board.innerHTML = '<div class="empty">Nothing coming up with these filters.</div>' +
+                        '<div class="fade"></div>';
+      return;
+    }
+    var html = "", day = null;
+    soon.slice(0, 14).forEach(function (e) {
+      if (e.d !== day) {
+        day = e.d;
+        var parts = fmtDay(e.d).split(" ");
+        html += '<div class="dayhead"><b>' + parts[0] + " " + parts[1] +
+                "</b> " + parts[2] + "</div>";
+      }
+      var cost = e.p === 0 ? '<span class="cost free">Free</span>'
+               : e.p == null ? '<span class="cost"></span>'
+               : '<span class="cost">$' + e.p + "</span>";
+      html += '<div class="row"><span class="when">' + esc(e.t) +
+              '</span><span class="what">' + esc(e.s) +
+              (e.l ? '<span class="where">' + esc(e.l) + "</span>" : "") +
+              "</span>" + cost + "</div>";
+    });
+    board.innerHTML = html + '<div class="fade"></div>';
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+
+  // Months come from the feed rather than a hardcoded list, so the page keeps
+  // working as the catalog rolls forward without a code change.
+  function monthChips(events) {
+    var seen = {};
+    events.forEach(function (e) {
+      e.t.forEach(function (t) { if (MONTH_RE.test(t)) seen[t] = true; });
+    });
+    return Object.keys(seen).sort().map(function (t) {
+      var d = new Date(t.slice(1) + "-01T12:00:00");
+      return [t, d.toLocaleDateString("en-US", { month: "short", year: "numeric" })];
+    });
+  }
+
+  chips(el("interests"), INTERESTS, "i");
+  chips(el("audience"), AUDIENCE, "a");
+  chips(el("kinds"), KINDS, "k");
+  chips(el("times"), TIMES, "t");
+  el("filters").addEventListener("change", render);
+
+  // The board's CTA leads back up to the builder. href="#build" keeps it
+  // working without JS; this only softens the jump.
+  el("toBuild").addEventListener("click", function (e) {
+    // Always scroll here rather than letting the anchor do it: once the hash
+    // is already #build the browser treats a repeat click as a no-op, and the
+    // button looks broken. href="#build" stays as the no-JS fallback.
+    e.preventDefault();
+    var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el("build").scrollIntoView({ behavior: reduce ? "auto" : "smooth",
+                                 block: "start" });
+    history.replaceState(null, "", "#build");
+  });
+
+  el("copy").addEventListener("click", function (e) {
+    var btn = e.currentTarget;
+    navigator.clipboard.writeText(feedURL("https:", selection())).then(function () {
+      btn.textContent = "Copied";
+      setTimeout(function () { btn.textContent = "Copy link"; }, 1600);
+    }, function () { btn.textContent = "Select and copy"; });
+  });
+
+  fetch("meta.json", { cache: "no-cache" })
+    .then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    })
+    .then(function (j) {
+      data = j;
+      chips(el("months"), monthChips(j.events), "m");
+      el("built").textContent = "Updated " +
+        new Date(j.built).toLocaleDateString("en-US",
+          { day: "numeric", month: "short", year: "numeric" });
+      render();
+    })
+    .catch(function () {
+      el("count").textContent = "—";
+      el("boardTotal").textContent = "—";
+      el("tallyNote").textContent = "Couldn't load the event list. The feed link still works.";
+      el("board").innerHTML =
+        '<div class="empty">Event preview unavailable right now.</div><div class="fade"></div>';
+      el("subscribe").setAttribute("aria-disabled", "false");
+      el("subscribe").href = feedURL("webcal:", selection());
+      el("feedurl").textContent = feedURL("https:", selection());
+    });
+})();
+</script>
+</body>
+</html>

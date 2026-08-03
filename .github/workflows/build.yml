@@ -1,0 +1,53 @@
+name: Build feed
+
+on:
+  schedule:
+    - cron: "0 11 * * *"      # 07:00 America/Detroit (EDT); 06:00 in winter
+  workflow_dispatch:
+
+# Deploys to Pages without committing the data — no daily git churn.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Self-test the parsers
+        run: python3 make_ics.py --selftest
+
+      - name: Build feed and page data
+        run: |
+          mkdir -p site
+          cp index.html site/
+          python3 make_ics.py > site/troy.ics
+          python3 make_ics.py --meta > site/meta.json
+
+      - name: Sanity-check output
+        run: |
+          test -s site/troy.ics
+          grep -q "BEGIN:VCALENDAR" site/troy.ics
+          grep -q "CATEGORIES:" site/troy.ics
+          echo "events: $(grep -c 'BEGIN:VEVENT' site/troy.ics)"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

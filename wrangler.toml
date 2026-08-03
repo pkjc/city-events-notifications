@@ -1,0 +1,9 @@
+name = "city-events"
+main = "worker.js"
+compatibility_date = "2026-08-01"
+
+# Requires pankaj.co to be on Cloudflare nameservers. If it isn't yet, comment
+# this out and the Worker is reachable at city-events.<subdomain>.workers.dev.
+routes = [
+  { pattern = "troyevents.pankaj.co", custom_domain = true }
+]
